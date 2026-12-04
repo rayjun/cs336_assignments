@@ -18,3 +18,21 @@ class Tokenizer:
                 )
         self.reverse_vocab: dict[bytes, int] = {}
         self.merge_ranks: dict[tuple[bytes, bytes], int] = {}
+
+    @classmethod
+    def from_list(
+            cls,
+            vocab_filepath: str,
+            merges_filepath: str,
+            special_tokens: list[str] | None = None,
+            ) -> "Tokenizer":
+        raise NotImplementedError
+
+    def encode(self, text: str) -> list[int]:
+        raise NotImplementedError
+
+    def encode_iterable(
+            self,
+            iterable: Iterable[str],
+            ) -> Iterable[int]:
+        raise NotImplementedError
