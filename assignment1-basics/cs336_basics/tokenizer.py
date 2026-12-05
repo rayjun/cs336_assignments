@@ -17,7 +17,13 @@ class Tokenizer:
                 else []
                 )
         self.reverse_vocab: dict[bytes, int] = {}
+
+        for tokenId, s in self.vocab.items():
+            self.reverse_vocab[s] = tokenId
+
         self.merge_ranks: dict[tuple[bytes, bytes], int] = {}
+        for index, m in enumerate(self.merges):
+            self.merge_ranks[m] = index
 
     @classmethod
     def from_list(
