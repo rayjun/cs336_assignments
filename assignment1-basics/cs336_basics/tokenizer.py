@@ -17,7 +17,6 @@ class Tokenizer:
                 else []
                 )
         self.reverse_vocab: dict[bytes, int] = {}
-
         for tokenId, s in self.vocab.items():
             self.reverse_vocab[s] = tokenId
 
@@ -35,7 +34,25 @@ class Tokenizer:
         raise NotImplementedError
 
     def encode(self, text: str) -> list[int]:
-        raise NotImplementedError
+        if not text:
+            return []
+        token_id = self.reverse_vocab[text.encode("utf-8")]
+
+        if token_id:
+            return [token_id]
+
+        return []
+
+
+    def decode(self, ids: list[int]) -> str:
+        if not ids:
+            return ""
+        result = ""
+        for id in ids:
+            if str := self.vocab[id]:
+                result += str.decode("utf-8")
+
+        return result
 
     def encode_iterable(
             self,
