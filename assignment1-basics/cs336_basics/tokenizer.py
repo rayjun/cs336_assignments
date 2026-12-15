@@ -1,13 +1,18 @@
 from collections.abc import Iterable, Iterator
 
+import regex as re
+
 
 class Tokenizer:
-
+    PAT = r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
     # 初始化
     def __init__(self,
                  vocab: dict[int, bytes],
                  merges: list[tuple[bytes, bytes]],
                  special_tokens: list[str] | None = None) -> None:
+
+        # 初始化分词逻辑
+        self.pat = re.compile(self.PAT)
 
         self.vocab: dict[int, bytes] = vocab.copy()
         self.merges: list[tuple[bytes,bytes]] = merges.copy()
@@ -23,6 +28,10 @@ class Tokenizer:
         self.merge_ranks: dict[tuple[bytes, bytes], int] = {}
         for index, m in enumerate(self.merges):
             self.merge_ranks[m] = index
+
+    # 预分词实现
+    def _pre_tokenize(self, text: str) -> list[str]:
+        return self.pat.findall(text)
 
     @classmethod
     def from_list(
