@@ -156,10 +156,14 @@ class Tokenizer:
 
     def encode_iterable(self, iterable: Iterable[str]) -> Iterator[int]:
         buffer: str =  ""
+        check_special_token: bool = True
+        if not self.special_tokens:
+            check_special_token = False
+
         for text in iterable:
             buffer += text
 
-            while True:
+            while check_special_token:
                 match = self.special_token_pat.search(buffer)
                 if match is None:
                     break
