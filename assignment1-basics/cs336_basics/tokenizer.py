@@ -20,7 +20,7 @@ class Tokenizer:
         self.merges: list[tuple[bytes,bytes]] = merges.copy()
         self.merge_ranks: dict[tuple[bytes, bytes]] = {}
         self.special_tokens: list[str] = (
-            special_tokens
+            special_tokens.copy()
             if special_tokens is not None
             else []
         )
@@ -53,6 +53,10 @@ class Tokenizer:
 
     # 识别特殊符号
     def _build_special_tokens(self):
+        if not self.special_tokens:
+            self.special_token_pat = None
+            return
+
         sorted_special_token = sorted(self.special_tokens, key=len, reverse=True)
         special_token_pat = r"|".join(
                 re.escape(special_token)
@@ -130,53 +134,99 @@ class Tokenizer:
     # 对于常规文本的处理
     def _encode_ordinary(self, text: str) -> list[int]:
         ids: list[int] = []
-        pre_tokens = self._pre_tokenize(text)
-        for pre_token in pre_tokens:
-            token_bytes = pre_token.encode("utf-8")
-            byte_tokens = [bytes([byte]) for byte in token_bytes]
-            bpe_tokens = self._apply_bpe(byte_tokens)
-
-            for token in bpe_tokens:
-                if token in self.reverse_vocab:
-                    ids.append(self.reverse_vocab[token])
-                else:
-                    raise KeyError(f"Unknown token: {token}")
+        for pre_token in self._pre_tokenize(text):
+            ids.extend(self._encode_pre_token(pre_token))
         return ids
+
+    def _encode_pre_token(self, pre_token: str) -> list[int]:
+        ids: list[int] = []
+        token_bytes = pre_token.encode("utf-8")
+        byte_tokens = [bytes([byte]) for byte in token_bytes]
+        bpe_tokens = self._apply_bpe(byte_tokens)
+
+        for token in bpe_tokens:
+            if token in self.reverse_vocab:
+                ids.append(self.reverse_vocab[token])
+            else:
+                raise KeyError(f"Unknown token: {token}")
+        return ids
+
+
 
     # 可以兼容 special token 的 encode 实现
     def encode(self, text: str) -> list[int]:
-         ids: list[int] = []
-         parts = self._split_special_tokens(text)
-         for part in parts:
-             if part in self.special_tokens:
-                 ids.append(self.reverse_vocab[part.encode("utf-8")])
-             else:
+        ids: list[int] = []
+        parts = self._split_special_tokens(text)
+        for part in parts:
+            if part in self.special_tokens:
+                ids.append(self.reverse_vocab[part.encode("utf-8")])
+            else:
                  ids.extend(self._encode_ordinary(part))
-         return ids
+        return ids
 
+    # 跨 Chunk 边界的 Streaming BPE Tokenizer
+    ## 不需要等待所有文档读取完成，而是在读取文本的过程中，不断确定哪些内容可以胖圈编码，然后逐个
+    ## 输出 Token ID
     def encode_iterable(self, iterable: Iterable[str]) -> Iterator[int]:
+        # 初始化与读取数据
+        ## 保存的是已经读取，但是还没有完成编码的原始文本
         buffer: str =  ""
-        check_special_token: bool = True
-        if not self.special_tokens:
-            check_special_token = False
-
+        ## 判断是否配置了 Special Tokens，如果没有，就跳过 Stage1
+        check_special_token = bool(self.special_tokens)
         for text in iterable:
+            ## 读取新的 Chunk，将它追加到之前尚未处理的文本后面
             buffer += text
 
+            # Stage1: 处理存在 Special Token 的情况
             while check_special_token:
+                ## 循环查找 Special Token
                 match = self.special_token_pat.search(buffer)
                 if match is None:
                     break
 
-                # 如果目前还不能确定特殊字符长度，那么继续等下一个字符
+                ## 如果目前还不能确定特殊字符长度，那么继续等下一个字符，直到确定不可能超过
+                ## Special Token 的最大长度，处理重叠 Special Tokens 的逻辑
                 if len(buffer) - match.start() < self.max_special_length:
                     break
-
+                ## 根据 Special Token 划分 buffer
+                ## before 已经可以完整编码的文本
+                ## after 可能还没有读取完成，需要继续保留
                 before = buffer[:match.start()]
                 after = buffer[match.end():]
+                ## 按照顺序输出 Token ID
                 yield from self._encode_ordinary(before)
+                ## 直接将 Special Token 转换为一个 Token ID，不再执行 BPE Merge
                 yield self.reverse_vocab[match.group().encode("utf-8")]
+                ## 更新 Buffer
                 buffer = after
 
+            # Stage2: 处理普通文本
+            ## 经过 Stage1 之后，当前 Buffer 中已经没有能够安全确定的 Special Token
+            ## 但可能还存在:
+            ## 完整的普通文本
+            ## 尚未读取完整的 Pre-token
+            ## 尚未读取完整的 Special Token
+            ## 不能确定最终匹配长度的 Special Token
+
+            ## 保护潜在的 Special Token
+            guard_length = max(self.max_special_length - 1, 0)
+            ## safe_end 只是排除了可能出现 Special Token 的区域，它还不是最终可以安全编码的边界。
+            safe_end = max(0, len(buffer) - guard_length)
+            ## 对候选文本执行预分词
+            matches = list(
+                self.pat.finditer(buffer[:safe_end])
+            )
+
+            ## 保留最后两个 Pre token
+            stable_matches = matches[:-2]
+            consumed = 0
+            ## 然后对预匹配上了的分词进行 encode
+            for match in stable_matches:
+                yield from self._encode_pre_token(match.group())
+                consumed = match.end()
+            ## 更新 Buffer
+            buffer = buffer[consumed:]
+
+        # Stage3: 处理 EOF，当外层 for 循环结束时，意味着没有更多文本，直接对剩余文本编码
         if buffer:
             yield from self.encode(buffer)
