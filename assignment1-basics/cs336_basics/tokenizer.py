@@ -1,5 +1,6 @@
 # Tokenizer.py
 import regex as re
+import json
 from collections.abc import Iterable, Iterator
 
 class Tokenizer:
@@ -230,3 +231,34 @@ class Tokenizer:
         # Stage3: 处理 EOF，当外层 for 循环结束时，意味着没有更多文本，直接对剩余文本编码
         if buffer:
             yield from self.encode(buffer)
+
+    @classmethod
+    def from_files(
+        cls,
+        vocab_filepath: str,
+        merges_filepath: str,
+        special_tokens: list[str] | None = None,
+    ) -> "Tokenizer":
+        vocab: dict[int, bytes] = {}
+        merges: list[tuple[bytes, bytes]] = []
+
+        with open(vocab_filepath, "r", encoding="utf-8") as f:
+            raw_vocab = json.load(f)
+            for token, token_id in raw_vocab.items():
+                vocab[int(token_id)] = bytes.fromhex(token)
+        with open(merges_filepath, "r", encoding="utf-8") as f:
+            for line in f:
+                l = line.strip()
+                if not l:
+                    continue
+                left, right = l.split()
+                merges.append((
+                    bytes.fromhex(left),
+                    bytes.fromhex(right),
+                ))
+
+        return cls(
+            vocab=vocab,
+            merges=merges,
+            special_tokens=special_tokens,
+        )
