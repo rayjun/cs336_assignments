@@ -1,7 +1,7 @@
-# BPE
+# bpe new version1
 import os
 import regex as re
-from collections import Counter
+from collections import Counter, defaultdict
 
 PAT = r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
 
@@ -21,16 +21,31 @@ def train_bpe(
     if vocab_size < len(vocab):
         raise ValueError("vocab_size is too small")
 
-    word_freqs = _count_pre_tokens(input_path, special_tokens)
+    word_freqs = _count_pre_tokens(
+        input_path,
+        special_tokens,
+        )
+
+    words = list(word_freqs.keys())
+    frequencies = list(word_freqs.values())
+
+    del word_freqs
+
+    pair_freqs, pair_to_words =  _build_pair_index(words, frequencies)
 
     while len(vocab) < vocab_size:
-        pair_freqs = _count_pair_freqs(word_freqs)
         best_pair = _find_best_pair(pair_freqs)
 
         if best_pair is None:
             break
 
-        word_freqs = _merge_word_freqs(word_freqs, best_pair)
+        _merge_incremental(
+            words,
+            frequencies,
+            pair_freqs,
+            pair_to_words,
+            best_pair,
+            )
         vocab[len(vocab)] = b"".join(best_pair)
         merges.append(best_pair)
 
@@ -47,7 +62,7 @@ def _init_vocab(
 
     if "" in special_tokens:
         raise ValueError("special_tokens cannot contain empty")
-    
+
     for token in special_tokens:
         token_bytes = token.encode("utf-8")
         if token_bytes not in vocab.values():
@@ -114,7 +129,7 @@ def _find_best_pair(
         if (
             best_pair is None
             or freq > best_freq
-            or (freq == best_freq and pair > best_pair)  
+            or (freq == best_freq and pair > best_pair)
         ):
             best_pair = pair
             best_freq = freq
@@ -150,6 +165,59 @@ def _merge_tokens(
         else:
             new_tokens.append(tokens[i])
             i += 1
-    
+
     return tuple(new_tokens)
+
+def _build_pair_index(
+    words: list[tuple[bytes, ...]],
+    frequencies: list[int],
+) -> tuple[
+    dict[tuple[bytes, bytes], int],
+    dict[tuple[bytes, bytes], set[int]],
+]:
+    pair_freqs = Counter()
+    pair_to_words = defaultdict(set)
+
+    for word_id, word in enumerate(words):
+        freq = frequencies[word_id]
+
+        for pair in zip(word, word[1:]):
+            pair_freqs[pair] += freq
+            pair_to_words[pair].add(word_id)
+    return pair_freqs, pair_to_words
+
+def _merge_incremental(
+    words: list[tuple[bytes, ...]],
+    frequencies: list[int],
+    pair_freqs: dict[tuple[bytes, bytes], int],
+    pair_to_words: dict[tuple[bytes, bytes], set[int]],
+    best_pair: tuple[bytes, bytes],
+) -> None:
+    # 获取所有受影响的 word_id
+    affected_word_ids = pair_to_words[best_pair].copy()
+    for word_id in affected_word_ids:
+        affected_word = words[word_id]
+        freq = frequencies[word_id]
+        # 统计旧的 pair
+        old_pairs = Counter(zip(affected_word, affected_word[1:]))
+        for pair, count in old_pairs.items():
+            pair_freqs[pair] -= count * freq
+            pair_to_words[pair].remove(word_id)
+
+            if pair_freqs[pair] == 0:
+                del pair_freqs[pair]
+                del pair_to_words[pair]
+        # 执行 merge
+        new_word = _merge_tokens(affected_word, best_pair)
+
+        # 增加新 pair 的统计信息
+        new_pairs = Counter(zip(new_word, new_word[1:]))
+
+        for pair, count in new_pairs.items():
+            pair_freqs[pair] = (
+                pair_freqs.get(pair, 0) + count * freq
+            )
+            pair_to_words.setdefault(pair, set()).add(word_id)
+
+        words[word_id] = new_word
 
