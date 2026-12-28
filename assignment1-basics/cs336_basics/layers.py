@@ -117,3 +117,47 @@ class SwiGLU(nn.Module):
         up = self.w3(x)
         hidden = gate * up
         return self.w2(hidden)
+
+
+class RotaryPositionalEmbedding(nn.Module):
+    sin_cached: torch.Tensor
+    cos_cached: torch.Tensor
+
+    def __init__(
+        self,
+        theta: float,
+        d_k: int,
+        max_seq_len: int,
+        device=None,
+    ):
+        super().__init__()
+        self.theta = theta
+        self.d_k = d_k
+        self.max_seq_len = max_seq_len
+
+        indices = torch.arange(0, d_k, 2, device=device, dtype=torch.float32)
+        inv_freq = theta ** (-indices / d_k)
+        positions = torch.arange(max_seq_len, device=device, dtype=torch.float32)
+        angles = positions[:, None] * inv_freq[None, :]
+
+        self.register_buffer("sin_cached", torch.sin(angles), persistent=False)
+        self.register_buffer("cos_cached", torch.cos(angles), persistent=False)
+
+    def forward(self, x: torch.Tensor, token_position: torch.Tensor) -> torch.Tensor:
+        sin = self.sin_cached[token_position]
+        cos = self.cos_cached[token_position]
+
+        x_even = x[..., 0::2]
+        x_odd = x[..., 1::2]
+        rotated_x_even = x_even * cos - x_odd * sin
+        rotated_x_odd = x_even * sin + x_odd * cos
+
+        result = torch.stack((rotated_x_even, rotated_x_odd), dim=-1).flatten(-2)
+        return result.to(x.dtype)
+
+
+def softmax(x: torch.Tensor, dim: int = -1) -> torch.Tensor:
+    max_x = x.max(dim=dim, keepdim=True)[0]
+    exp_x = torch.exp(x - max_x)
+    sum_exp_x = exp_x.sum(dim=dim, keepdim=True)
+    return exp_x / sum_exp_x
