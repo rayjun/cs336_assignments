@@ -161,3 +161,23 @@ def softmax(x: torch.Tensor, dim: int = -1) -> torch.Tensor:
     exp_x = torch.exp(x - max_x)
     sum_exp_x = exp_x.sum(dim=dim, keepdim=True)
     return exp_x / sum_exp_x
+
+
+def scaled_dot_product_attention(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    mask: torch.Tensor | None = None,
+) -> torch.Tensor:
+    scores = q @ k.transpose(-1, -2) / math.sqrt(q.shape[-1])
+
+    if mask is not None:
+        scores = scores.masked_fill(~mask, float("-inf"))
+        # Avoid softmax on an all-masked row; zero its weights below.
+        scores = scores.masked_fill(~mask.any(dim=-1, keepdim=True), 0.0)
+
+    attention_weights = softmax(scores, dim=-1)
+    if mask is not None:
+        attention_weights = attention_weights.masked_fill(~mask, 0.0)
+
+    return attention_weights @ v
