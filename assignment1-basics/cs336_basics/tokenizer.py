@@ -39,7 +39,7 @@ class Tokenizer:
         )
 
         for rank, merge in enumerate(self.merges):
-            self.merge_ranks[mere] = rank
+            self.merge_ranks[merge] = rank
 
     # 注册特殊符号
     def _register_special_tokens(self):
