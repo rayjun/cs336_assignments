@@ -181,3 +181,49 @@ def scaled_dot_product_attention(
         attention_weights = attention_weights.masked_fill(~mask, 0.0)
 
     return attention_weights @ v
+
+
+class CausalMultiHeadSelfAttention(nn.Module):
+    def __init__(
+        self,
+        d_model: int,
+        num_heads: int,
+        rope: RotaryPositionalEmbedding | None = None,
+        device=None,
+        dtype=None,
+    ):
+        super().__init__()
+        if num_heads <= 0 or d_model % num_heads != 0:
+            raise ValueError("num_heads must be positive and divide d_model evenly")
+
+        self.d_model = d_model
+        self.num_heads = num_heads
+        self.d_head = d_model // num_heads
+        self.rope = rope
+
+        self.q_linear = Linear(d_model, d_model, device=device, dtype=dtype)
+        self.k_linear = Linear(d_model, d_model, device=device, dtype=dtype)
+        self.v_linear = Linear(d_model, d_model, device=device, dtype=dtype)
+        self.out_linear = Linear(d_model, d_model, device=device, dtype=dtype)
+
+    def _split_heads(self, x: torch.Tensor) -> torch.Tensor:
+        return x.unflatten(-1, (self.num_heads, self.d_head)).transpose(-3, -2)
+
+    def forward(self, x: torch.Tensor, token_position: torch.Tensor | None = None) -> torch.Tensor:
+        q = self._split_heads(self.q_linear(x))
+        k = self._split_heads(self.k_linear(x))
+        v = self._split_heads(self.v_linear(x))
+
+        seq_len = x.shape[-2]
+        if self.rope is not None:
+            if token_position is None:
+                token_position = torch.arange(seq_len, device=x.device)
+            # All heads share the positions for a given batch item.
+            token_position = token_position.unsqueeze(-2)
+            q = self.rope(q, token_position)
+            k = self.rope(k, token_position)
+
+        mask = torch.ones((seq_len, seq_len), dtype=torch.bool, device=x.device).tril()
+        output = scaled_dot_product_attention(q, k, v, mask)
+        output = output.transpose(-3, -2).flatten(-2)
+        return self.out_linear(output)
