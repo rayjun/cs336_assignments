@@ -302,7 +302,26 @@ def run_transformer_block(
         Float[Tensor, "batch sequence_length d_model"] Tensor with the output of
         running the Transformer block on the input features while using RoPE.
     """
-    raise NotImplementedError
+    from cs336_basics.layers import RotaryPositionalEmbedding, TransformerBlock
+
+    rope = RotaryPositionalEmbedding(theta, d_model // num_heads, max_seq_len, device=in_features.device)
+    block = TransformerBlock(
+        d_model, num_heads, d_ff=d_ff, rope=rope, device=in_features.device, dtype=in_features.dtype
+    )
+    block.load_state_dict(
+        {
+            "attention.q_linear.weights": weights["attn.q_proj.weight"],
+            "attention.k_linear.weights": weights["attn.k_proj.weight"],
+            "attention.v_linear.weights": weights["attn.v_proj.weight"],
+            "attention.out_linear.weights": weights["attn.output_proj.weight"],
+            "ffn.w1.weights": weights["ffn.w1.weight"],
+            "ffn.w2.weights": weights["ffn.w2.weight"],
+            "ffn.w3.weights": weights["ffn.w3.weight"],
+            "norm1.weight": weights["ln1.weight"],
+            "norm2.weight": weights["ln2.weight"],
+        }
+    )
+    return block(in_features)
 
 
 def run_transformer_lm(

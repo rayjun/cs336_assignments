@@ -227,3 +227,31 @@ class CausalMultiHeadSelfAttention(nn.Module):
         output = scaled_dot_product_attention(q, k, v, mask)
         output = output.transpose(-3, -2).flatten(-2)
         return self.out_linear(output)
+
+
+class TransformerBlock(nn.Module):
+    def __init__(
+        self,
+        d_model: int,
+        num_heads: int,
+        d_ff: int | None = None,
+        rope: RotaryPositionalEmbedding | None = None,
+        device=None,
+        dtype=None,
+    ):
+        super().__init__()
+        self.attention = CausalMultiHeadSelfAttention(d_model, num_heads, rope=rope, device=device, dtype=dtype)
+        self.ffn = SwiGLU(d_model, d_ff=d_ff, device=device, dtype=dtype)
+        self.norm1 = RMSNorm(d_model, device=device, dtype=dtype)
+        self.norm2 = RMSNorm(d_model, device=device, dtype=dtype)
+
+    def forward(self, x: torch.Tensor, token_position: torch.Tensor | None = None) -> torch.Tensor:
+        residual = x
+        x = self.norm1(x)
+        x = self.attention(x, token_position=token_position)
+        x = x + residual
+
+        residual = x
+        x = self.norm2(x)
+        x = self.ffn(x)
+        return x + residual
